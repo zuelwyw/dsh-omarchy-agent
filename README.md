@@ -4,90 +4,87 @@
 
 # dsh-omarchy-agent
 
-[![Build](https://github.com/yorelog/dsh-omarchy-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/yorelog/dsh-omarchy-agent/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/npm/v/dsh-omarchy-agent)](https://www.npmjs.com/package/dsh-omarchy-agent)
-[![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/yorelog/dsh-omarchy-agent)
+[![Build](https://github.com/zuelwyw/dsh-omarchy-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/zuelwyw/dsh-omarchy-agent/actions/workflows/ci.yml)
 
+简体中文（zuelwyw fork）| [上游英文原版](https://github.com/yorelog/dsh-omarchy-agent/blob/main/README.md)
 
-English | [中文](https://github.com/yorelog/dsh-omarchy-agent/blob/main/README.zh.md)
+> 本 fork 只通过 **GitHub / git** 分发，不发布到 npm。基于上游 `yorelog/dsh-omarchy-agent` 改造：全界面简体中文；点击卡片优先复用已打开的 DSH 窗口，而不是每次新开。
 
-**Teach [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) to use your Omarchy desktop.**
+**让 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 真正会用你的 Omarchy 桌面。**
 
-Your coding agent can write code all day, but it can't see the desktop around it. This plugin gives `dsh` the live desktop, the right Omarchy commands, the docs and source behind them, and one bar panel for the harness itself.
+coding agent 很会写代码，却看不见桌面。这个插件把实时桌面、真实的 Omarchy 命令、它们背后的文档与源码，以及一个顶栏面板交给 `dsh`。
 
-## What you get
+## 你会得到
 
-- **It reads the room.** Recent errors, system load and memory, the apps you've been using, and the project you're in, read live instead of guessed.
-- **It finds the real command.** `omarchy_catalog` searches `omarchy commands --json`, so dsh uses a command that actually exists instead of inventing one.
-- **It reads Omarchy's source.** `omarchy_source` searches docs, agent skills, shell source, and config with line numbers, then the `read` tool opens the file.
-- **It keeps the harness in reach.** The bar panel shows the dsh web server, CLI version, default agent, permission mode, working directory, session count, DeepSeek usage, and those live signals.
-- **The panel is readable both ways.** `omarchy_panel` gives dsh the same cards; clicking one copies its context and opens a fresh dsh web window.
-- **It stays out of the way.** Inspecting the desktop, plugins, agents, and usage is read-only. Installing dsh, choosing a default agent, and enabling plugins stay with you.
-- **Cards instead of JSON.** Tool results become small Omarchy cards inside a dsh web session.
+- **它读得懂现场。** 最近的报错、系统负载与内存、你最近用过的程序，以及当前项目，都是实时读取。
+- **它找得到真正的命令。** `omarchy_catalog` 搜索 `omarchy commands --json`，用真实存在的路由，而不是编一个。
+- **它读得到 Omarchy 的源码。** `omarchy_source` 在文档、agent skill、shell 源码和配置里带行号检索，再用 `read` 打开文件。
+- **它把 harness 放在手边。** 顶栏面板显示 dsh web 服务器、CLI 版本、默认 agent、权限模式、工作目录、会话数、DeepSeek 用量，以及上面这些实时信号。
+- **面板双向可读。** `omarchy_panel` 把同一组卡片交给 dsh；点卡片会复制上下文，并优先**聚焦已打开的 DSH 浏览器/独立窗口**，没有匹配窗口时才新开一个。
+- **它只查看，不接管。** 桌面、插件、agent 和用量的检查都是只读的；安装 dsh、选择默认 agent、启用插件仍由你决定。
+- **卡片，不是 JSON。** 工具结果在 dsh web 会话里显示成小的 Omarchy 卡片，文案随 DSH 界面语言（进而随 Omarchy 语言）自动切换。
 
-## Install
+## 安装（从本 fork 的 git 仓库）
 
-Install the plugin package, then run its installer:
+两部分分开安装，缺一不可。
 
-```sh
-mise use -g npm:dsh-omarchy-agent
-dsh-omarchy-agent-install
-```
-
-The installer adds the bundle to the `web` profile. If `dsh` is not on your `PATH`, it looks up the newest published dsh version — including the current `rc` releases, which have no stable `latest` — and asks before installing it:
-
-```text
-dsh is not installed. Install the newest published version (0.2.1-rc.3) with mise? [Y/n]
-```
-
-Answer yes, or pass `--yes` for a non-interactive install. Use `--no-install-dsh` if you want the installer to fail instead, and `--dsh-version <version>` to pin a version. Omarchy still owns selecting dsh as the default agent.
-
-Want the bar panel too? Install it as an Omarchy plugin:
+### 1. DSH bundle（工具 + 提示词 + Web 卡片）
 
 ```sh
-omarchy plugin add https://github.com/yorelog/dsh-omarchy-agent --enable
-omarchy plugin enable dsh-omarchy-agent right   # put it on the right
+dsh plugin --profile web add https://github.com/zuelwyw/dsh-omarchy-agent
 ```
 
-The bar plugin and the dsh bundle are separate: enabling the panel does not install the bundle, so run both steps.
+安装完成后**重启一次 `dsh web`**，让它加载新的插件模块。若要从原版切换回来，先
+`dsh plugin --profile web remove dsh-omarchy-agent`，再装回原版包即可。
 
-If `dsh web` is already running, restart it once so it loads the new plugin.
+### 2. Omarchy 顶栏面板
 
-## Use it
+```sh
+omarchy plugin add https://github.com/zuelwyw/dsh-omarchy-agent --enable
+omarchy plugin enable dsh-omarchy-agent right   # 放到右侧
+```
 
-Ask inside dsh web:
+bar 插件和 dsh bundle 是分开的：启用面板不会安装 bundle，所以两步都要做。
+保存插件文件后 Omarchy shell 会自动热重载；必要时运行 `omarchy-shell shell reloadPlugins`。
+
+> 注意：本 fork 与原版使用相同的插件 id（`dsh-omarchy-agent`，bundle 行也是 `omarchy-agent`），
+> 因此是**替换关系，不能同时安装**。不要把两个来源的 bundle 同时加进同一个 profile。
+
+## 使用
+
+在 dsh web 里直接问：
 
 ```text
-what is failing on my desktop right now?
-why did the bar crash?
-which Omarchy commands change the wallpaper?
-where is BarIconButton documented?
-what is my default agent?
-how do I move the agents widget to the right?
+现在桌面上什么在报错？
+bar 为什么崩了？
+Omarchy 换壁纸用哪些命令？
+BarIconButton 的文档在哪？
+我的默认 agent 是谁？
+怎么把 agents 小组件移到右边？
 ```
 
-Or click the DeepSeek Harness icon in the bar:
+或者点顶栏的 DeepSeek Harness 图标：
 
-- **Left click** opens the harness panel.
-- **Right click** opens the dsh web UI.
-- **Middle click** opens a terminal with the dsh CLI.
+- **左键** 打开 harness 面板。
+- **右键** 打开 dsh web UI。
+- **中键** 打开带 dsh CLI 的终端。
 
-The panel opens under its icon. If another `dsh web` already owns the port, it shows **External** and disables its own Start/Stop instead of starting a second server.
+面板会开在图标下方。如果端口已经被另一个 `dsh web` 占用，它会显示 **External**（外部），并禁用自己的 Start/Stop，而不是再启动一个服务器。
 
-Every card is clickable. Click **Load**, **Errors**, **Recent apps**, **Project**, or any other card and the panel copies that signal's context to the clipboard and opens a new dsh web window. Paste it with `Win+V` (or your clipboard shortcut), edit it, and send when ready. The panel never sends for you.
+面板里的卡片都能点。点 **负载**、**错误**、**最近应用**、**项目** 或任意卡片，面板会把该信号的上下文复制到剪贴板，并优先聚焦已经打开的 DSH 浏览器窗口或独立 Web App 窗口；没有匹配窗口时才新开一个。用 `Win+V`（或你的剪贴板快捷键）粘贴，改完再发送。面板不会替你发送，也不会自动新建会话。普通「打开 Web UI」不会碰剪贴板。
 
-## Settings
+## 设置
 
-The panel reads a few settings from `shell.json`:
+面板会读取 `shell.json` 里的几个设置：
 
-| Setting | Default | What it does |
+| 设置 | 默认值 | 作用 |
 |---|---|---|
-| `port` | `3080` | Web UI port. |
-| `permissionMode` | `danger-full-access` | Permission mode for the managed server. |
-| `workingDirectory` | `~/Work` | Where new sessions start. |
-| `refreshIntervalSec` | `10` | How often the panel refreshes while open. |
+| `port` | `3080` | Web UI 端口。 |
+| `permissionMode` | `danger-full-access` | 托管 server 的权限模式。 |
+| `workingDirectory` | `~/Work` | 新会话的起始目录。 |
+| `refreshIntervalSec` | `10` | 面板打开时的刷新间隔。 |
 
-To change the plugin config, edit `~/.dsh/profiles/web/cordis.patch.yml`:
+要改插件配置，编辑 `~/.dsh/profiles/web/cordis.patch.yml`：
 
 ```yaml
 - id: omarchy-agent
@@ -95,8 +92,8 @@ To change the plugin config, edit `~/.dsh/profiles/web/cordis.patch.yml`:
     privilegedTokens: [sudo, pacman]
 ```
 
-`privilegedTokens` is empty by default because Omarchy launches agents with full access.
+`privilegedTokens` 默认为空，因为 Omarchy 以 full access 启动 agent。
 
-## License
+## 许可证
 
 MIT

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Remove the dsh-omarchy-agent bundle and any artifacts older versions created.
+# 移除 dsh-omarchy-agent bundle，以及旧版本留下的所有产物。
 #
-# The bundle is the whole integration now: Omarchy owns the dsh launcher, the
-# default-agent entry, and the agents panel. This script removes the bundle from
-# the profiles it was installed into, then cleans up the shims, launcher, and
-# shell/editor blocks that earlier versions of this project wrote.
+# 现在 bundle 就是整个集成：dsh 启动器、默认 agent 条目和 agents 面板都由 Omarchy 负责。
+# 本脚本从安装过它的 profile 中移除 bundle，并清理本项目旧版本写入的 shim、启动器以及
+# shell/编辑器中的配置块。
 #
-# Usage: ./uninstall.sh [options]
+# 用法：./uninstall.sh [选项]
 set -euo pipefail
 
 BUNDLE="dsh-omarchy-agent"
@@ -43,8 +42,8 @@ ASSUME_YES=false
 WANT_DSH=false
 
 say() { printf '%s\n' "$*"; }
-warn() { printf 'warning: %s\n' "$*" >&2; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+warn() { printf '警告：%s\n' "$*" >&2; }
+die() { printf '错误：%s\n' "$*" >&2; exit 1; }
 run() {
   if $DRY_RUN; then
     printf '[dry-run] %s\n' "$*"
@@ -55,16 +54,16 @@ run() {
 
 usage() {
   cat <<'EOF'
-Usage: ./uninstall.sh [options]
+用法：./uninstall.sh [选项]
 
-Removes dsh-omarchy-agent from the dsh profiles and deletes artifacts written by
-older versions of this project (shims, launcher, shell and Hyprland blocks).
+从 dsh 的各个 profile 中移除 dsh-omarchy-agent，并删除本项目旧版本写入的产物
+（shim、启动器、shell 与 Hyprland 配置块）。
 
-Options:
-  -y, --yes        do not prompt (non-interactive)
-  -n, --dry-run    print what would change without changing anything
-      --remove-dsh remove the mise-installed dsh tool too (Omarchy owns it now)
-  -h, --help       show this help
+选项：
+  -y, --yes        不询问（非交互模式）
+  -n, --dry-run    只打印将要做的更改，不实际修改任何内容
+      --remove-dsh 同时移除由 mise 安装的 dsh 工具（现在由 Omarchy 负责）
+  -h, --help       显示本帮助
 EOF
 }
 
@@ -74,7 +73,7 @@ while (($#)); do
     -n | --dry-run) DRY_RUN=true; shift ;;
     --remove-dsh) WANT_DSH=true; shift ;;
     -h | --help) usage; exit 0 ;;
-    *) die "unknown option: $1 (try --help)" ;;
+    *) die "未知选项：$1（试试 --help）" ;;
   esac
 done
 
@@ -95,7 +94,7 @@ remove_blocks() {
   [[ -f $file ]] || return 0
   grep -qF -- "$begin" "$file" || return 0
   if $DRY_RUN; then
-    printf '[dry-run] remove marked block from %s\n' "$file"
+    printf '[dry-run] 从 %s 移除标记的配置块\n' "$file"
     return 0
   fi
   awk -v b="$begin" -v e="$end" '
@@ -104,7 +103,7 @@ remove_blocks() {
     !skip { print }
   ' "$file" >"$file.tmp"
   mv "$file.tmp" "$file"
-  say "• removed block from $file"
+  say "• 已从 $file 移除配置块"
 }
 
 remove_bundle() {
@@ -112,11 +111,11 @@ remove_bundle() {
   [[ -d "$HOME/.dsh/profiles/$name" ]] || return 0
   prepend_tool_paths
   command -v dsh >/dev/null 2>&1 || {
-    warn "dsh is not on PATH; leaving profile '$name' unchanged"
+    warn "PATH 上找不到 dsh；不改动 profile '$name'"
     return 0
   }
-  say "• removing $BUNDLE from profile '$name'"
-  run dsh plugin --profile "$name" remove "$BUNDLE" || warn "could not update profile '$name'"
+  say "• 正在从 profile '$name' 移除 $BUNDLE"
+  run dsh plugin --profile "$name" remove "$BUNDLE" || warn "无法更新 profile '$name'"
 }
 
 remove_our_backup() {
@@ -124,7 +123,7 @@ remove_our_backup() {
   [[ -f $file ]] || return 0
   grep -qE 'dsh-omarchy-agent|setup\.default\.agent\.dsh' "$file" 2>/dev/null || return 0
   run rm -f "$file"
-  $DRY_RUN || say "• removed $file"
+  $DRY_RUN || say "• 已移除 $file"
 }
 
 legacy_cleanup() {
@@ -133,23 +132,23 @@ legacy_cleanup() {
   for file in "$LAUNCHER_DEST" "$ENVD_FILE" "$FISH_CONF"; do
     if [[ -e $file ]]; then
       run rm -f "$file"
-      $DRY_RUN || say "• removed $file"
+      $DRY_RUN || say "• 已移除 $file"
     fi
   done
   for dir in "$SHARE_DIR" "$STATE_DIR"; do
     if [[ -d $dir ]]; then
       run rm -rf "$dir"
-      $DRY_RUN || say "• removed $dir"
+      $DRY_RUN || say "• 已移除 $dir"
     fi
   done
 
-  # The old installer merged a single row into the user's menu extension.
+  # 旧安装脚本会在用户的菜单扩展里合并一行。
   if [[ -f $MENU_FILE ]] && grep -q 'setup\.default\.agent\.dsh' "$MENU_FILE"; then
     if $DRY_RUN; then
-      printf '[dry-run] remove the dsh row from %s\n' "$MENU_FILE"
+      printf '[dry-run] 从 %s 移除 dsh 行\n' "$MENU_FILE"
     else
       sed -i '/setup\.default\.agent\.dsh/d' "$MENU_FILE"
-      say "• removed the dsh row from $MENU_FILE"
+      say "• 已从 $MENU_FILE 移除 dsh 行"
     fi
   fi
 
@@ -161,7 +160,7 @@ legacy_cleanup() {
   remove_our_backup "$HYPR_BINDINGS.bak"
   remove_our_backup "$MENU_FILE.bak"
 
-  # Drop the old shim directory from the running session's PATH.
+  # 从当前会话的 PATH 中移除旧的 shim 目录。
   if ! $DRY_RUN && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     local session_path cleaned
     session_path="$(systemctl --user show-environment | sed -n 's/^PATH=//p')"
@@ -180,21 +179,21 @@ legacy_cleanup() {
 remove_dsh() {
   $WANT_DSH || return 0
   command -v mise >/dev/null 2>&1 || {
-    warn "mise not found; leaving dsh in place"
+    warn "未找到 mise；保留 dsh 不动"
     return 0
   }
   if ! mise ls 2>/dev/null | grep -qE '^npm:@deepseek-ai/dsh[[:space:]]'; then
-    say "• dsh is not managed by mise; leaving it in place"
+    say "• dsh 不是由 mise 管理的；保留不动"
     return 0
   fi
-  warn "Omarchy declares dsh as a lazy tool; removing it makes the next launch reinstall it."
+  warn "Omarchy 把 dsh 声明为惰性工具；移除后下次启动会重新安装它。"
   run mise unuse -g npm:@deepseek-ai/dsh || true
   run mise uninstall npm:@deepseek-ai/dsh || true
   run mise reshim || true
 }
 
 main() {
-  say "dsh-omarchy-agent uninstaller"
+  say "dsh-omarchy-agent 卸载脚本"
   say ""
 
   for profile in "${PROFILES[@]}"; do
@@ -203,15 +202,15 @@ main() {
   legacy_cleanup
   remove_dsh
 
-  # The default-agent file is Omarchy's. Leave it alone and point at its own
-  # command, so switching agents stays a single documented step.
+  # default-agent 文件归 Omarchy 所有。不要动它，只提示对应命令，
+  # 让切换 agent 仍然只是一个有文档说明的步骤。
   if [[ -r $AGENT_FILE ]] && [[ "$(head -n1 "$AGENT_FILE")" == dsh ]]; then
     say ""
-    say "dsh is still the Omarchy default agent. Switch with: omarchy default agent <name>"
+    say "dsh 仍是 Omarchy 的默认 agent。切换命令：omarchy default agent <name>"
   fi
 
   say ""
-  say "Done. If this was installed as an Omarchy plugin, remove the plugin too:"
+  say "完成。如果它当初是作为 Omarchy 插件安装的，也请移除该插件："
   say "    omarchy plugin remove dsh-omarchy-agent"
 }
 

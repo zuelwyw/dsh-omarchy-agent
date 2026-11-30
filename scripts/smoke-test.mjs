@@ -108,6 +108,7 @@ assert.equal((await decide(bash('sudo pacman -Syu'))).kind, 'allow')
 assert.equal((await decide(bash('omarchy update'))).kind, 'allow')
 assert.equal((await decide(bash('systemctl restart sshd'))).kind, 'allow')
 assert.equal((await decide(bash('reboot'))).kind, 'allow')
+assert.match(promptText, /不要安装或选择 agent/, 'prompt should state the default-agent boundary in Chinese')
 
 // Opting in restores the approval gate for the listed tokens and the built-in
 // privileged/system-mutating/power patterns.

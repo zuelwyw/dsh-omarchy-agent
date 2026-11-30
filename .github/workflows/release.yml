@@ -1,0 +1,35 @@
+name: GitHub Release
+
+# Only creates a GitHub Release from a v* tag. This fork is installed from git;
+# no npm publish or staging is performed.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches manifest version
+        run: |
+          version=$(jq -r .version manifest.json)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match manifest version $version" >&2
+            exit 1
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            从 GitHub 安装的简体中文版 dsh-omarchy-agent。
+
+            顶栏面板：`omarchy plugin add https://github.com/zuelwyw/dsh-omarchy-agent --enable`
+            DSH bundle：`dsh plugin --profile web add https://github.com/zuelwyw/dsh-omarchy-agent`
+            详见仓库 README。

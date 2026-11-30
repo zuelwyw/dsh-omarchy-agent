@@ -1,16 +1,25 @@
 /**
- * Browser half of dsh-omarchy-agent: compact cards for the Omarchy tools.
+ * dsh-omarchy-agent 的浏览器端：为 Omarchy 工具渲染紧凑卡片。
  *
- * Registered into the dsh web client's keyed `tool.call.toolview` slot. The
- * host half registers the tools and owns their execution; this file only
- * presents a settled result, with the raw JSON behind a disclosure.
+ * 注册到 dsh web 客户端的 `tool.call.toolview` 插槽。Host 端负责注册并执行工具；
+ * 这里只展示已经结束的结果，原始 JSON 收在折叠区域里。
+ *
+ * 可见文案通过 DSH 的 locale 服务注册 `zh`/`en` 两套字典，随 DSH 界面语言切换；
+ * 当前机器所用语言由 Omarchy 决定（QML 面板通过 integration/i18n 跟随同一语言），
+ * 因此卡片也会跟随 Omarchy 的语言。若需要接入 Omarchy 独有的语言来源，
+ * 扩展点就是下方 `LOCALE_NS` 字典注册处或 Host 工具新增的只读语言方法。
  */
 import type { CSSProperties, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
+import type { Translate } from './locale.js'
 
-/** Services the client plugin needs before `apply` runs. */
+/**
+ * 客户端插件在 `apply` 运行前所需的服务。
+ * 注意：locale 由 shell 提供，我们通过 ctx.get 读取，不加入 inject 列表，
+ * 以保持 smoke-client 断言的 inject === ['slots'] 不变。
+ */
 export const inject = ['slots']
 
 const TOOLS = [
@@ -26,28 +35,176 @@ const TOOLS = [
   'omarchy_panel',
 ] as const
 
-const LABELS: Record<string, string> = {
-  omarchy_status: 'Omarchy status',
-  omarchy_catalog: 'Omarchy commands',
-  omarchy_theme: 'Omarchy theme',
-  omarchy_hypr: 'Hyprland',
-  omarchy_diagnose: 'Omarchy diagnostics',
-  omarchy_source: 'Omarchy source',
-  omarchy_agent: 'Omarchy agents',
-  omarchy_plugin: 'Omarchy plugins',
-  omarchy_shell: 'Omarchy shell',
-  omarchy_panel: 'Harness panel',
+/** locale 命名空间；与 DSH 语言设置联动。 */
+const LOCALE_NS = 'dsh-omarchy-agent'
+
+type Dict = Record<string, string>
+
+/** 简体中文文案（默认）。 */
+const zh: Dict = {
+  'label.omarchy_status': 'Omarchy 状态',
+  'label.omarchy_catalog': 'Omarchy 命令',
+  'label.omarchy_theme': 'Omarchy 主题',
+  'label.omarchy_hypr': 'Hyprland',
+  'label.omarchy_diagnose': 'Omarchy 诊断',
+  'label.omarchy_source': 'Omarchy 源码',
+  'label.omarchy_agent': 'Omarchy Agent',
+  'label.omarchy_plugin': 'Omarchy 插件',
+  'label.omarchy_shell': 'Omarchy Shell',
+  'label.omarchy_panel': 'Harness 面板',
+  'status.running': '执行中…',
+  'status.reading': '正在读取 Omarchy 状态…',
+  'status.failed': '失败',
+  'status.toolFailed': '工具执行失败。',
+  'summary.display_one': '1 个显示器',
+  'summary.displays': '{count} 个显示器',
+  'summary.command_one': '1 条命令',
+  'summary.commands': '{count} 条命令',
+  'summary.changed': '已更改',
+  'summary.notChanged': '未更改',
+  'summary.themes': '{count} 个主题',
+  'summary.state': '状态',
+  'summary.crash_one': '1 次崩溃',
+  'summary.crashes': '{count} 次崩溃',
+  'summary.failedUnit_one': '1 个失败单元',
+  'summary.failedUnits': '{count} 个失败单元',
+  'summary.match_one': '1 条匹配',
+  'summary.matches': '{count} 条匹配',
+  'summary.file_one': '1 个文件',
+  'summary.files': '{count} 个文件',
+  'summary.usageRecord_one': '1 条用量记录',
+  'summary.usageRecords': '{count} 条用量记录',
+  'summary.none': '无',
+  'summary.default': '默认：{agent} · dsh {state}',
+  'summary.supported': '受支持',
+  'summary.notListed': '未列出',
+  'summary.valid': '有效',
+  'summary.invalid': '无效',
+  'summary.plugin_one': '1 个插件',
+  'summary.plugins': '{count} 个插件',
+  'summary.activate': '激活 {id}',
+  'summary.panelSignals': '面板信号',
+  'body.noData': '没有结果数据。',
+  'body.noCommands': '没有匹配的命令。',
+  'body.theme': '主题',
+  'body.hyprland': 'Hyprland',
+  'body.displays': '显示器',
+  'body.workspaces': '工作区',
+  'body.activeWindow': '活动窗口',
+  'body.failedUserUnits': '失败的用户单元',
+  'body.action': '操作',
+  'body.changed': '已更改',
+  'body.target': '目标',
+  'body.entries': '条目',
+  'body.crashes': '崩溃',
+  'body.failedUnits': '失败单元',
+  'body.default': '默认',
+  'body.dshListed': 'dsh 已列出',
+  'body.dshInstalled': 'dsh 已安装',
+  'body.usageCollector': '用量采集器',
+  'body.agentsPanel': 'Agents 面板',
+  'body.valid': '有效',
+  'body.path': '路径',
+  'body.enabled': '已启用',
+  'body.disabled': '已禁用',
+  'body.rawJson': '原始 JSON',
+}
+
+/** 英文文案；作为 DSH 英文界面下的回退字典。 */
+const en: Dict = {
+  'label.omarchy_status': 'Omarchy status',
+  'label.omarchy_catalog': 'Omarchy commands',
+  'label.omarchy_theme': 'Omarchy theme',
+  'label.omarchy_hypr': 'Hyprland',
+  'label.omarchy_diagnose': 'Omarchy diagnostics',
+  'label.omarchy_source': 'Omarchy source',
+  'label.omarchy_agent': 'Omarchy agents',
+  'label.omarchy_plugin': 'Omarchy plugins',
+  'label.omarchy_shell': 'Omarchy shell',
+  'label.omarchy_panel': 'Harness panel',
+  'status.running': 'running…',
+  'status.reading': 'Reading Omarchy state…',
+  'status.failed': 'failed',
+  'status.toolFailed': 'The tool failed.',
+  'summary.display_one': '1 display',
+  'summary.displays': '{count} displays',
+  'summary.command_one': '1 command',
+  'summary.commands': '{count} commands',
+  'summary.changed': 'changed',
+  'summary.notChanged': 'not changed',
+  'summary.themes': '{count} themes',
+  'summary.state': 'state',
+  'summary.crash_one': '1 crash',
+  'summary.crashes': '{count} crashes',
+  'summary.failedUnit_one': '1 failed unit',
+  'summary.failedUnits': '{count} failed units',
+  'summary.match_one': '1 match',
+  'summary.matches': '{count} matches',
+  'summary.file_one': '1 file',
+  'summary.files': '{count} files',
+  'summary.usageRecord_one': '1 usage record',
+  'summary.usageRecords': '{count} usage records',
+  'summary.none': 'none',
+  'summary.default': 'default: {agent} · dsh {state}',
+  'summary.supported': 'supported',
+  'summary.notListed': 'not listed',
+  'summary.valid': 'valid',
+  'summary.invalid': 'invalid',
+  'summary.plugin_one': '1 plugin',
+  'summary.plugins': '{count} plugins',
+  'summary.activate': 'activate {id}',
+  'summary.panelSignals': 'panel signals',
+  'body.noData': 'No result data.',
+  'body.noCommands': 'No matching commands.',
+  'body.theme': 'Theme',
+  'body.hyprland': 'Hyprland',
+  'body.displays': 'Displays',
+  'body.workspaces': 'Workspaces',
+  'body.activeWindow': 'Active window',
+  'body.failedUserUnits': 'Failed user units',
+  'body.action': 'Action',
+  'body.changed': 'Changed',
+  'body.target': 'Target',
+  'body.entries': 'Entries',
+  'body.crashes': 'Crashes',
+  'body.failedUnits': 'Failed units',
+  'body.default': 'Default',
+  'body.dshListed': 'dsh listed',
+  'body.dshInstalled': 'dsh installed',
+  'body.usageCollector': 'Usage collector',
+  'body.agentsPanel': 'Agents panel',
+  'body.valid': 'Valid',
+  'body.path': 'Path',
+  'body.enabled': 'enabled',
+  'body.disabled': 'disabled',
+  'body.rawJson': 'Raw JSON',
+}
+
+/** 未注入 locale 服务时的安全回退，保证卡片始终有中文文案。 */
+const fallbackT = (key: string, params?: Record<string, string | number>): string => {
+  const template = zh[key] ?? key
+  return params ? template.replace(/\{(\w+)\}/g, (_m, name: string) => (name in params ? String(params[name]) : _m)) : template
 }
 
 /**
- * Register one view per tool name. A name that is not registered keeps the
- * generic tool card, so this stays additive.
- * @param ctx - client root context with `slots` available.
+ * 为每个工具名注册一个视图。未注册的名字继续使用通用工具卡片，因此这里是增量式的。
+ * 字典通过 locale 服务注册，语言由 DSH（进而由 Omarchy）决定。
+ * @param ctx - 带有 `slots` 与 `locale` 的客户端根上下文。
  */
 export function apply(ctx: Context): void {
+  // locale 是 shell 提供的基础服务：用 ctx.get 读取，避免改变 smoke-client 断言的 inject 列表。
+  // 某些精简宿主（含 smoke 测试）没有 get，此时回退到内置的中文常量。
+  const locale = typeof ctx.get === 'function' ? (ctx.get('locale') as typeof ctx.locale | undefined) : undefined
+  const t: Translate = locale && typeof locale.bind === 'function' ? locale.bind(LOCALE_NS) : fallbackT
+  // 已注册字典后不可重复注册同一个 (ns, locale)：用 effect 的 disposer 保证卸载时清理。
+  if (locale && typeof ctx.effect === 'function') {
+    ctx.effect(() => locale.register(LOCALE_NS, { zh, en }), 'dsh-omarchy-agent: card dictionaries')
+  }
   for (const tool of TOOLS) {
     ctx.slots.inject('tool.call.toolview', () =>
-      ctx.slots.register({ name: 'tool.call.toolview', key: tool }, OmarchyToolRow),
+      ctx.slots.register({ name: 'tool.call.toolview', key: tool, inject: () => ({ t }) }, (props: ToolCallViewProps & { t?: Translate }) =>
+        OmarchyToolRow(props, props.t ?? t),
+      ),
     )
   }
 }
@@ -88,22 +245,22 @@ function resultText(content: readonly unknown[]): string {
   return parts.join('\n').trim()
 }
 
-function OmarchyToolRow(props: ToolCallViewProps) {
-  const label = LABELS[props.toolName] ?? props.toolName
+function OmarchyToolRow(props: ToolCallViewProps, t: Translate) {
+  const label = t(`label.${props.toolName}`)
 
   if (props.phase !== 'result') {
     return (
-      <Card label={label} summary="running…">
-        <div style={muted}>Reading Omarchy state…</div>
+      <Card label={label} summary={t('status.running')}>
+        <div style={muted}>{t('status.reading')}</div>
       </Card>
     )
   }
 
   const block = props.block
   if (block.isError || block.error !== undefined) {
-    const reason = block.error?.reason ?? block.error?.name ?? 'The tool failed.'
+    const reason = block.error?.reason ?? block.error?.name ?? t('status.toolFailed')
     return (
-      <Card label={label} summary={block.error?.code ?? 'failed'} tone="error">
+      <Card label={label} summary={block.error?.code ?? t('status.failed')} tone="error">
         <div style={muted}>{reason}</div>
       </Card>
     )
@@ -112,74 +269,88 @@ function OmarchyToolRow(props: ToolCallViewProps) {
   const text = resultText(block.content)
   const value = parseJson(text)
   return (
-    <Card label={label} summary={summaryOf(props.toolName, value)}>
-      <Body tool={props.toolName} value={value} text={text} />
+    <Card label={label} summary={summaryOf(props.toolName, value, t)}>
+      <Body tool={props.toolName} value={value} text={text} t={t} />
     </Card>
   )
 }
 
-function summaryOf(tool: string, value: unknown): string | undefined {
+function countLabel(count: number, oneKey: string, manyKey: string, t: Translate): string {
+  return count === 1 ? t(oneKey) : t(manyKey, { count })
+}
+
+function summaryOf(tool: string, value: unknown, t: Translate): string | undefined {
   const v = asRecord(value)
   if (v === undefined) return undefined
   switch (tool) {
     case 'omarchy_status': {
       const theme = str(v.theme)
       const monitors = asArray(v.monitors).length
-      return [theme, monitors > 0 ? `${monitors} display${monitors === 1 ? '' : 's'}` : undefined]
+      return [theme, monitors > 0 ? countLabel(monitors, 'summary.display_one', 'summary.displays', t) : undefined]
         .filter((part) => part !== undefined)
         .join(' · ') || undefined
     }
     case 'omarchy_catalog': {
       const count = num(v.count) ?? asArray(v.commands).length
-      return `${count} command${count === 1 ? '' : 's'}`
+      return countLabel(count, 'summary.command_one', 'summary.commands', t)
     }
     case 'omarchy_theme': {
-      if (str(v.action) === 'set') return str(v.theme) ?? (v.changed === true ? 'changed' : 'not changed')
-      if (str(v.action) === 'list') return `${asArray(v.themes).length} themes`
+      if (str(v.action) === 'set') return str(v.theme) ?? (v.changed === true ? t('summary.changed') : t('summary.notChanged'))
+      if (str(v.action) === 'list') return t('summary.themes', { count: asArray(v.themes).length })
       return str(v.theme)
     }
     case 'omarchy_hypr': {
-      const target = str(v.target) ?? 'state'
+      const target = str(v.target) ?? t('summary.state')
       const data = asArray(v.data)
       return data.length > 0 ? `${target} · ${data.length}` : target
     }
     case 'omarchy_diagnose': {
       const crashes = asArray(v.crashes).length
       const failed = asArray(v.systemUnits).length + asArray(v.userUnits).length
-      return `${crashes} crash${crashes === 1 ? '' : 'es'} · ${failed} failed unit${failed === 1 ? '' : 's'}`
+      return `${countLabel(crashes, 'summary.crash_one', 'summary.crashes', t)} · ${countLabel(failed, 'summary.failedUnit_one', 'summary.failedUnits', t)}`
     }
     case 'omarchy_source': {
       const matches = asArray(v.matches).length
-      if (matches > 0) return `${matches} match${matches === 1 ? '' : 'es'}`
+      if (matches > 0) return countLabel(matches, 'summary.match_one', 'summary.matches', t)
       const files = asArray(v.files).length
-      return `${files} file${files === 1 ? '' : 's'}`
+      return countLabel(files, 'summary.file_one', 'summary.files', t)
     }
     case 'omarchy_agent': {
       if (str(v.action) === 'usage') {
         const count = num(v.count) ?? asArray(v.records).length
-        return `${count} usage record${count === 1 ? '' : 's'}`
+        return countLabel(count, 'summary.usageRecord_one', 'summary.usageRecords', t)
       }
-      const agent = str(v.defaultAgent) || 'none'
-      return `default: ${agent} · dsh ${v.supportsDsh === true ? 'supported' : 'not listed'}`
+      const agent = str(v.defaultAgent) || t('summary.none')
+      return t('summary.default', {
+        agent,
+        state: v.supportsDsh === true ? t('summary.supported') : t('summary.notListed'),
+      })
     }
     case 'omarchy_plugin': {
-      if (str(v.action) === 'validate') return v.ok === true ? 'valid' : 'invalid'
+      if (str(v.action) === 'validate') return v.ok === true ? t('summary.valid') : t('summary.invalid')
       const count = num(v.count) ?? asArray(v.plugins).length
-      return `${count} plugin${count === 1 ? '' : 's'}`
+      return countLabel(count, 'summary.plugin_one', 'summary.plugins', t)
     }
     case 'omarchy_shell':
       return str(v.action)
-    case 'omarchy_panel':
-      return str(v.action) === 'activate' ? `activate ${str(v.id) ?? ''}` : 'panel signals'
+    case 'omarchy_panel': {
+      const data = asRecord(v.data)
+      if (data !== undefined && data.schemaVersion === 2) {
+        const calls = asRecord(asRecord(data.usage)?.dshCalls)
+        const count = num(calls?.value && asRecord(calls.value)?.prompts)
+        return count === undefined ? t('summary.panelSignals') : countLabel(count, 'summary.usageRecord_one', 'summary.usageRecords', t)
+      }
+      return str(v.action) === 'activate' ? t('summary.activate', { id: str(v.id) ?? '' }) : t('summary.panelSignals')
+    }
     default:
       return undefined
   }
 }
 
-function Body({ tool, value, text }: { tool: string; value: unknown; text: string }) {
+function Body({ tool, value, text, t }: { tool: string; value: unknown; text: string; t: Translate }) {
   const v = asRecord(value)
   if (v === undefined) {
-    return text.length > 0 ? <pre style={pre}>{text}</pre> : <div style={muted}>No result data.</div>
+    return text.length > 0 ? <pre style={pre}>{text}</pre> : <div style={muted}>{t('body.noData')}</div>
   }
 
   switch (tool) {
@@ -190,15 +361,15 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
         <>
           <Rows
             rows={[
-              ['Theme', str(v.theme)],
-              ['Hyprland', firstLine(str(v.hyprland))],
-              ['Displays', asArray(v.monitors).length],
-              ['Workspaces', asArray(v.workspaces).length],
-              ['Active window', str(active?.title) ?? str(active?.class)],
-              ['Failed user units', failed.length],
+              [t('body.theme'), str(v.theme)],
+              [t('body.hyprland'), firstLine(str(v.hyprland))],
+              [t('body.displays'), asArray(v.monitors).length],
+              [t('body.workspaces'), asArray(v.workspaces).length],
+              [t('body.activeWindow'), str(active?.title) ?? str(active?.class)],
+              [t('body.failedUserUnits'), failed.length],
             ]}
           />
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -214,14 +385,14 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
                 </span>
               ))}
             </div>
-            <Raw value={v} />
+            <Raw value={v} t={t} />
           </>
         )
       }
       return (
         <>
-          <Rows rows={[['Action', str(v.action)], ['Theme', str(v.theme)], ['Changed', v.changed === true]]} />
-          <Raw value={v} />
+          <Rows rows={[[t('body.action'), str(v.action)], [t('body.theme'), str(v.theme)], [t('body.changed'), v.changed === true]]} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -229,22 +400,38 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
       const commands = asArray(v.commands).map(asRecord).filter((command): command is Json => command !== undefined)
       return (
         <>
-          {commands.length === 0 ? <div style={muted}>No matching commands.</div> : null}
+          {commands.length === 0 ? <div style={muted}>{t('body.noCommands')}</div> : null}
           {commands.slice(0, 8).map((command) => (
             <div key={str(command.route) ?? JSON.stringify(command)} style={row}>
               <code style={code}>{str(command.route) ?? '?'}</code>
               <span style={muted}>{str(command.summary) ?? ''}</span>
             </div>
           ))}
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
     case 'omarchy_hypr': {
+      const isReload = str(v.action) === 'reload' || v.reloaded !== undefined
+      if (isReload) {
+        return (
+          <>
+            <Rows rows={[
+              [t('body.action'), str(v.action)],
+              [t('body.changed'), v.reloaded === true],
+              [t('body.valid'), v.configClean === true],
+              [t('body.target'), str(v.configErrors)],
+            ]} />
+            <Raw value={v} t={t} />
+          </>
+        )
+      }
+      const data = v.data
+      const entries = Array.isArray(data) ? data.length : data !== null && typeof data === 'object' ? 1 : 0
       return (
         <>
-          <Rows rows={[['Target', str(v.target)], ['Entries', asArray(v.data).length]]} />
-          <Raw value={v} />
+          <Rows rows={[[t('body.target'), str(v.target)], [t('body.entries'), entries]]} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -255,7 +442,7 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
         .filter((unit) => unit !== undefined)
       return (
         <>
-          <Rows rows={[['Crashes', crashes.length], ['Failed units', units.length]]} />
+          <Rows rows={[[t('body.crashes'), crashes.length], [t('body.failedUnits'), units.length]]} />
           {crashes.slice(0, 4).map((crash) => (
             <div key={crash} style={muted}>
               {crash}
@@ -266,7 +453,7 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
               <code style={code}>{unit}</code>
             </div>
           ))}
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -287,7 +474,7 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
               <code style={code}>{str(file.path) ?? '?'}</code>
             </div>
           ))}
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -297,11 +484,11 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
         <>
           <Rows
             rows={[
-              ['Default', str(v.defaultAgent) || 'none'],
-              ['dsh listed', v.supportsDsh === true],
-              ['dsh installed', v.dshInstalled === true],
-              ['Usage collector', v.usageCollector === true],
-              ['Agents panel', v.agentsPanel === true],
+              [t('body.default'), str(v.defaultAgent) || t('summary.none')],
+              [t('body.dshListed'), v.supportsDsh === true],
+              [t('body.dshInstalled'), v.dshInstalled === true],
+              [t('body.usageCollector'), v.usageCollector === true],
+              [t('body.agentsPanel'), v.agentsPanel === true],
             ]}
           />
           {records.slice(0, 8).map((record) => (
@@ -310,7 +497,7 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
               <span style={muted}>{str(record.usageStatusText) || str(record.tierLabel) || ''}</span>
             </div>
           ))}
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -319,16 +506,16 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
       return (
         <>
           {str(v.action) === 'validate' ? (
-            <Rows rows={[['Valid', v.ok === true], ['Path', str(v.path)]]} />
+            <Rows rows={[[t('body.valid'), v.ok === true], [t('body.path'), str(v.path)]]} />
           ) : (
             plugins.slice(0, 8).map((plugin) => (
               <div key={str(plugin.id) ?? '?'} style={row}>
                 <code style={code}>{str(plugin.id) ?? '?'}</code>
-                <span style={muted}>{plugin.enabled === true ? 'enabled' : 'disabled'}</span>
+                <span style={muted}>{plugin.enabled === true ? t('body.enabled') : t('body.disabled')}</span>
               </div>
             ))
           )}
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
@@ -338,16 +525,16 @@ function Body({ tool, value, text }: { tool: string; value: unknown; text: strin
         <>
           <Rows
             rows={[
-              ['Action', str(v.action)],
-              ['Entries', Array.isArray(data) ? data.length : undefined],
+              [t('body.action'), str(v.action)],
+              [t('body.entries'), Array.isArray(data) ? data.length : undefined],
             ]}
           />
-          <Raw value={v} />
+          <Raw value={v} t={t} />
         </>
       )
     }
     default:
-      return <Raw value={v} />
+      return <Raw value={v} t={t} />
   }
 }
 
@@ -372,10 +559,10 @@ function Row({ name, value }: { name: string; value: string }) {
   )
 }
 
-function Raw({ value }: { value: unknown }) {
+function Raw({ value, t }: { value: unknown; t: Translate }) {
   return (
     <details style={{ marginTop: 6 }}>
-      <summary style={summaryStyle}>Raw JSON</summary>
+      <summary style={summaryStyle}>{t('body.rawJson')}</summary>
       <pre style={pre}>{JSON.stringify(value, null, 2)}</pre>
     </details>
   )

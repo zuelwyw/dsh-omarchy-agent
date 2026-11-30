@@ -4,10 +4,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config } from './config.js'
 
-/** Directories searched when the caller does not name one. */
+/** 调用方未指定目录时默认搜索的目录。 */
 const DEFAULT_ROOTS = ['docs', 'agents/skills', 'default/agents/skills', 'shell', 'manual', 'config'] as const
 
-/** Source-like files worth searching; binary assets and fonts are skipped. */
+/** 值得搜索的源码类文件；二进制资源和字体会被跳过。 */
 const TEXT_EXTENSIONS = new Set([
   '.md',
   '.mdx',
@@ -30,7 +30,7 @@ const TEXT_EXTENSIONS = new Set([
   '.html',
 ])
 
-/** Directories that never hold useful Omarchy source for an agent. */
+/** 对 agent 而言从不包含有用 Omarchy 源码的目录。 */
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', 'dist', 'build', 'target', 'assets', 'fonts'])
 
 const MAX_FILE_BYTES = 512 * 1024
@@ -39,25 +39,25 @@ const MAX_DEPTH = 12
 const MAX_EXCERPT = 4000
 const MAX_ERRORS = 10
 
-/** One file found by {@link searchSource}. */
+/** {@link searchSource} 找到的一个文件。 */
 export interface SourceFile {
-  /** Path relative to the Omarchy root. */
+  /** 相对于 Omarchy 根目录的路径。 */
   path: string
-  /** File size in bytes. */
+  /** 文件大小（字节）。 */
   size: number
 }
 
-/** One matching line with its surrounding context. */
+/** 一条带上下文的匹配行。 */
 export interface SourceMatch {
-  /** Path relative to the Omarchy root. */
+  /** 相对于 Omarchy 根目录的路径。 */
   file: string
-  /** 1-based line number of the match. */
+  /** 匹配所在的行号，从 1 开始。 */
   line: number
-  /** Context lines, each prefixed with its line number. */
+  /** 上下文行，每行都带行号前缀。 */
   excerpt: string
 }
 
-/** Result of one read-only source search. */
+/** 一次只读源码搜索的结果。 */
 export interface SourceResult {
   root: string
   path: string
@@ -70,7 +70,7 @@ export interface SourceResult {
   errors: string[]
 }
 
-/** Inputs for {@link searchSource}. */
+/** {@link searchSource} 的输入参数。 */
 export interface SearchOptions {
   root: string
   path?: string
@@ -159,11 +159,9 @@ async function* walkFiles(dir: string, depth: number, state: WalkState): AsyncGe
 }
 
 /**
- * Search Omarchy's package-owned docs, skills, and shell source without
- * executing anything. Paths are resolved beneath `root`, symlinks are skipped,
- * and only small text files are read.
- * @param options - root, optional path/query/glob, and result limits.
- * @returns matches (or a file listing when no query is given) plus any errors.
+ * 搜索 Omarchy 包管理的文档、skill 和 shell 源码，不执行任何内容。路径都解析在 `root` 之下，跳过符号链接，只读取较小的文本文件。
+ * @param options - 根目录、可选的路径/查询/glob 以及结果数量限制。
+ * @returns 匹配结果（未给出查询时为文件列表）以及可能产生的错误。
  */
 export async function searchSource(options: SearchOptions): Promise<SourceResult> {
   const result: SourceResult = {
@@ -356,26 +354,26 @@ export async function searchSource(options: SearchOptions): Promise<SourceResult
 }
 
 /**
- * Register the read-only `omarchy_source` tool.
- * @param ctx - plugin context with `tools` injected.
- * @param config - resolved plugin configuration; its protected path is the root.
+ * 注册只读的 `omarchy_source` 工具。
+ * @param ctx - 注入了 `tools` 的插件上下文。
+ * @param config - 已解析的插件配置；其受保护路径即为搜索根目录。
  */
 export function registerSource(ctx: Context, config: Config): void {
   ctx.tools.register(
     defineTool({
       name: 'omarchy_source',
       description:
-        'Search Omarchy documentation, agent skills, and shell source with file paths, line numbers, and excerpts. Read-only: use it (and the read tool) before guessing Omarchy internals or shelling out to readers like sed. Paths are relative to the Omarchy root; symlinks and binary assets are skipped.',
+        '搜索 Omarchy 文档、agent skill 和 shell 源码，返回文件路径、行号和摘录。只读：在猜测 Omarchy 内部实现或通过 sed 等工具读取源码前，应先用它（以及 read 工具）。路径相对于 Omarchy 根目录；符号链接和二进制资源会被跳过。',
       parameters: {
-        query: { type: 'string', description: 'Case-insensitive text to find. Omit to list files instead.' },
+        query: { type: 'string', description: '要查找的文本，不区分大小写。省略时改为列出文件。' },
         path: {
           type: 'string',
           description:
-            'File or directory under the Omarchy root. Defaults to docs/, agents/skills/, default/agents/skills/, shell/, manual/, and config/.',
+            'Omarchy 根目录下的文件或目录。默认为 docs/、agents/skills/、default/agents/skills/、shell/、manual/ 和 config/。',
         },
-        glob: { type: 'string', description: 'Optional glob filter, for example "*.md" or "**/agents/*.md".' },
-        context: { type: 'integer', description: 'Lines of context around each match, 0-5. Defaults to 1.' },
-        limit: { type: 'integer', description: 'Maximum files or matches to return, 1-50. Defaults to 20.' },
+        glob: { type: 'string', description: '可选的 glob 过滤，例如 "*.md" 或 "**/agents/*.md"。' },
+        context: { type: 'integer', description: '每条匹配前后的上下文行数，0-5。默认为 1。' },
+        limit: { type: 'integer', description: '返回的最大文件或匹配数，1-50。默认为 20。' },
       },
       output: {
         schema: {

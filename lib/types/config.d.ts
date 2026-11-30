@@ -15,6 +15,8 @@ export interface Config {
     privilegedTokens: string[];
     /** Timeout for one spawned Omarchy or hyprctl command, in milliseconds. */
     commandTimeoutMs: number;
+    /** Absolute path to an optional WorkBuddy CLI entry; empty resolves from installed profiles. */
+    workbuddyCli?: string;
 }
 /** Runtime schema; defaults apply when a profile row omits `config`. */
 export declare const Config: Schema<Config>;

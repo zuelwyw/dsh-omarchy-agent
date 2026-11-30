@@ -105,50 +105,28 @@ and Hyprland reload+validate and unbind-before-rebind.
 
 ## Commit and release
 
-Conventional commits, matching existing history: `feat(scope)`, `fix(scope)`,
-`docs`, and `chore(release): X.Y.Z` for the version commit.
+This fork publishes only to GitHub Releases and git installs; **do not run
+`npm publish` or `npm stage publish`**. The `release.yml` workflow creates a
+GitHub Release from a `v*` tag.
+
+Conventional commits: `feat(scope)`, `fix(scope)`, `docs`, `chore(release): X.Y.Z`.
 
 Release steps (version `X.Y.Z`):
 
 ```sh
-mise run test
-npm version X.Y.Z -m "chore(release): %s"
-
-# Gotcha 1: `npm version` commits package.json + package-lock.json but NOT
-# manifest.json (bump-manifest.mjs runs during `version`, after the stage list
-# is fixed). Amend it in:
-git add manifest.json && git commit --amend --no-edit
-
-# Gotcha 2: amending moves the commit, so the tag npm version created now
-# points at the pre-amend commit. Re-point it:
-git tag -f vX.Y.Z
-
+mise run test                       # must pass; rebuilds lib/
+npm version X.Y.Z --no-git-tag-version   # updates package.json + package-lock.json only
+# Then update manifest.json version to X.Y.Z by hand.
+git add -A && git commit -m "chore(release): X.Y.Z"
+git tag vX.Y.Z
 git push origin main --tags
 ```
 
-Then verify the Publish workflow actually ran — it did not, in practice, when
-the tag was force-moved and pushed together with `main`:
+Verify the GitHub Release workflow:
 
 ```sh
-gh run list --workflow=Publish --limit 3
+gh run list --workflow="GitHub Release" --limit 3
 ```
 
-If there is no `Publish` run for `vX.Y.Z`, re-push the tag to fire the event:
-
-```sh
-git push origin :refs/tags/vX.Y.Z && git push origin vX.Y.Z
-```
-
-### Publishing is two-phase
-
-`publish.yml` runs `npm stage publish --provenance`, which only **stages** the
-package (deferring the 2FA proof-of-presence). The stage log prints an id; the
-package is not live until a human approves it:
-
-```sh
-npm stage approve <stage-id> --registry=https://registry.npmjs.org
-```
-
-(Or approve under the package's "staged versions" on npmjs.com.) Do not expect
-`npm view` against `registry.npmmirror.com` to reflect the new version
-immediately — query `https://registry.npmjs.org/dsh-omarchy-agent` directly.
+Installation from this fork is documented in README.md: the bar plugin and the
+DSH bundle both come from the git tag/repository, not npm.

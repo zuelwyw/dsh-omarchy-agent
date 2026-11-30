@@ -19,6 +19,8 @@ Panel {
   ipcTarget: "dsh-omarchy-agent"
   manageIpc: false
 
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -30,6 +32,14 @@ Panel {
   readonly property int port: Number(setting("port", 3080))
   readonly property string permissionMode: String(setting("permissionMode", "danger-full-access"))
   readonly property int refreshIntervalSec: Number(setting("refreshIntervalSec", 10))
+  readonly property string pluginDir: Qt.resolvedUrl(".").toString().replace(/^file:\/\//, "").replace(/\/$/, "")
+
+  property var snapshot: null
+  property var creditsSnapshot: null
+  readonly property bool hasActiveConversation: root.observedValue("conversation", "sessionId") !== null
+  readonly property string conversationWorkDir: root.hasActiveConversation ? (root.observedValue("conversation", "cwd") || "") : ""
+  readonly property string conversationPermission: root.hasActiveConversation ? (root.observedValue("conversation", "permission") || "") : ""
+  readonly property var dshCalls: root.observedValue("usage", "dshCalls")
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.55)
@@ -41,29 +51,14 @@ Panel {
   readonly property bool serverRunning: unitActive || portOpen
   readonly property bool externalServer: portOpen && !unitActive
 
-  property int failedUnits: 0
-  property string failedUnitNames: ""
   property string defaultAgent: ""
   property string dshVersion: ""
-  property int sessionCount: 0
-  property var deepseek: null
-
-  property real load1: 0
-  property int cpuCount: 0
-  property real memUsed: 0
-  property real memTotal: 0
-  property int recentErrors: 0
-  property string lastErrorLine: ""
   property string recentApps: ""
-  property string projectName: ""
-  property string gitBranch: ""
-  property int gitDirty: 0
 
   property string lastError: ""
   property bool pendingOpen: false
   property bool pendingStart: false
   property int pendingTicks: 0
-  property bool pendingNewWindow: false
 
   onOpenedChanged: {
     if (opened) {
@@ -73,28 +68,38 @@ Panel {
   }
 
   function refresh() {
+    probe(snapshotProc)
     probe(statusProc)
     probe(portProc)
-    probe(unitsProc)
     probe(agentProc)
-    probe(usageProc)
     probe(cliProc)
-    probe(sessionsProc)
-    probe(loadProc)
-    probe(memProc)
-    probe(errorsProc)
     probe(appsProc)
-    probe(projectProc)
   }
 
   function probe(process) {
     if (!process.running) process.running = true
   }
 
+  function observation(groupId, key) {
+    var group = root.snapshot && root.snapshot[groupId]
+    return group ? group[key] : null
+  }
+
+  function observedValue(groupId, key) {
+    var item = root.observation(groupId, key)
+    return item && item.status === "ok" ? item.value : null
+  }
+
+  function observedText(groupId, key, suffix) {
+    var item = root.observation(groupId, key)
+    if (!item || item.status !== "ok" || item.value === null || item.value === "") return strings.t("panel.value.dash")
+    return String(item.value) + (suffix || "")
+  }
+
   function startServer() {
     if (startProc.running || pendingStart) return
     if (externalServer) {
-      lastError = "dsh web is already running outside the panel on port " + port
+      lastError = strings.t("panel.error.serverAlreadyOutside", port)
       return
     }
     // A fresh port probe decides whether the server is really absent. The
@@ -107,8 +112,24 @@ Panel {
   }
 
   function stopServer() {
-    if (stopProc.running || !unitActive) return
-    stopProc.running = true
+    if (stopProc.running) return
+    if (unitActive) {
+      stopProc.running = true
+      return
+    }
+    var origin = root.observedValue("server", "origin")
+    var pid = root.externalPid
+    if (!externalServer || !origin || !pid) {
+      lastError = strings.t("panel.error.serverIdentityUnknown")
+      return
+    }
+    stopExternalProc.command = [root.pluginDir + "/scripts/panel-stop.py", "--pid", String(pid), "--origin", String(origin)]
+    stopExternalProc.running = true
+  }
+
+  readonly property int externalPid: {
+    var item = root.observation("server", "pid")
+    return item && item.status === "ok" ? Number(item.value) : 0
   }
 
   function toggleServer() {
@@ -116,15 +137,13 @@ Panel {
     else startServer()
   }
 
+  property bool shouldOpenWindow: false
+
   function launchWeb() {
     pendingOpen = false
     pendingTicks = 0
-    if (pendingNewWindow) {
-      pendingNewWindow = false
-      launchNewWindow()
-      return
-    }
-    if (!openProc.running) openProc.running = true
+    shouldOpenWindow = true
+    focusProc.running = true
     close()
   }
 
@@ -137,99 +156,121 @@ Panel {
     startServer()
   }
 
-  function launchNewWindow() {
-    if (newWebProc.running) return
-    newWebProc.command = ["omarchy-launch-webapp", "http://127.0.0.1:" + port + "/?panel=" + Date.now()]
-    newWebProc.running = true
-    close()
-  }
-
   function openTerminal() {
     if (!terminalProc.running) terminalProc.running = true
     close()
   }
 
   function serverLabel() {
-    return serverRunning ? (externalServer ? "External" : "Running") : "Stopped"
+    return serverRunning ? (externalServer ? strings.t("panel.value.external") : strings.t("panel.value.running")) : strings.t("panel.value.stopped")
   }
 
   function serverDetail() {
-    return externalServer ? "outside the panel · :" + port : "127.0.0.1:" + port
+    return externalServer ? strings.t("panel.value.externalDetail", port) : strings.t("panel.value.127", port)
+  }
+
+  function shortPath(path) {
+    var value = String(path || "")
+    if (value.indexOf(home + "/") === 0) return "~" + value.slice(home.length)
+    return value
   }
 
   function shortWorkDir() {
-    var path = workDir
-    return path.indexOf(home + "/") === 0 ? "~" + path.slice(home.length) : path
+    var path = root.conversationWorkDir
+    if (path === "") return ""
+    return root.shortPath(path)
   }
 
   function permissionLabel() {
-    return permissionMode === "danger-full-access" ? "Full access" : "Workspace"
+    var value = root.conversationPermission
+    if (value === "") return ""
+    if (value === "danger-full-access") return strings.t("panel.value.fullAccess")
+    if (value === "workspace-write") return strings.t("panel.value.workspace")
+    return String(value)
   }
 
   function cliLabel() {
-    return dshVersion !== "" ? "v" + dshVersion : "not found"
+    return dshVersion !== "" ? "v" + dshVersion : strings.t("panel.value.notFound")
   }
 
   function formatTokens(count) {
-    if (typeof count !== "number" || !isFinite(count) || count <= 0) return "—"
+    if (typeof count !== "number" || !isFinite(count) || count < 0) return strings.t("panel.value.dash")
     if (count >= 1000000) return (count / 1000000).toFixed(1) + "M"
     if (count >= 1000) return (count / 1000).toFixed(1) + "k"
     return String(Math.round(count))
   }
 
-  function balanceLabel() {
-    var record = deepseek
-    if (!record || !record.balance || typeof record.balance.remaining !== "number") return "—"
-    var value = Number(record.balance.remaining).toFixed(2)
-    var currency = record.balance.currency ? " " + String(record.balance.currency) : ""
-    return (record.balance.estimated === true ? "~" : "") + value + currency
+  function dshCallsLabel() {
+    if (!root.dshCalls) return strings.t("panel.value.dash")
+    return formatTokens(root.dshCalls.prompts) + " · " + formatTokens(root.dshCalls.tokens)
   }
 
-  function todayLabel() {
-    var record = deepseek
-    if (!record) return "—"
-    var prompts = typeof record.todayPrompts === "number" ? record.todayPrompts : 0
-    return prompts + " prompts · " + formatTokens(record.todayTotalTokens)
+  function creditsLabel() {
+    var item = root.observation("usage", "workbuddyCredits")
+    if (!item || item.status !== "ok" || !item.value) return strings.t("panel.value.dash")
+    for (var i = 0; i < item.value.length; i++) {
+      var region = item.value[i]
+      if (region.region === "cn" && region.status === "signed-in" && region.credits !== null && region.credits !== undefined) {
+        return Number(region.credits).toFixed(2)
+      }
+    }
+    return strings.t("panel.value.notSelected")
   }
 
-  function planLabel() {
-    return deepseek && deepseek.tierLabel ? String(deepseek.tierLabel) : "—"
+  function creditsDetail() {
+    var item = root.observation("usage", "workbuddyCredits")
+    if (!item || item.status !== "ok" || !item.value) return ""
+    for (var i = 0; i < item.value.length; i++) {
+      var region = item.value[i]
+      if (region.region === "cn" && region.status === "signed-in") {
+        return "WB CN · " + (region.accountName || "") + (region.creditsError ? " · " + region.creditsError : "")
+      }
+    }
+    return ""
   }
 
-  function usageStatus() {
-    var record = deepseek
-    if (!record) return "No usage record"
-    return record.usageStatusText ? String(record.usageStatusText) : "Ready"
+  function usageStatusLabel() {
+    var item = root.observation("usage", "accountQuota")
+    if (!item || item.status !== "ok" || !item.value) return strings.t("panel.value.notSelected")
+    if (item.value.available === false) return strings.t("panel.value.noQuota")
+    if (typeof item.value.remaining === "number") return formatTokens(item.value.remaining)
+    return strings.t("panel.value.notSelected")
   }
 
   function loadLabel() {
-    return load1.toFixed(2)
+    return root.observedText("system", "load")
   }
 
   function cpuLabel() {
-    return cpuCount > 0 ? cpuCount + " cores" : "—"
+    return strings.t("panel.value.dash")
   }
 
   function memoryPercent() {
-    if (memTotal <= 0) return "—"
-    return Math.round((memUsed / memTotal) * 100) + "%"
+    var value = root.observedValue("system", "memory")
+    if (!value || !(value.total > 0)) return strings.t("panel.value.dash")
+    return Math.round((value.used / value.total) * 100) + "%"
   }
 
   function memoryLabel() {
-    if (memTotal <= 0) return "—"
-    return (memUsed / 1073741824).toFixed(1) + " / " + (memTotal / 1073741824).toFixed(1) + " GB"
+    var value = root.observedValue("system", "memory")
+    if (!value || !(value.total > 0)) return strings.t("panel.value.dash")
+    return (value.used / 1073741824).toFixed(1) + " / " + (value.total / 1073741824).toFixed(1) + " GB"
   }
 
   function projectValue() {
-    if (gitBranch !== "") return projectName !== "" ? projectName : shortWorkDir()
-    return shortWorkDir()
+    if (!root.hasActiveConversation) return ""
+    var value = root.observedValue("conversation", "project")
+    return value === null ? "" : String(value)
   }
 
   function projectDetail() {
+    if (!root.hasActiveConversation) return ""
     var parts = []
-    if (gitBranch !== "") parts.push(gitBranch)
-    if (gitDirty > 0) parts.push(gitDirty + " changes")
-    return parts.length > 0 ? parts.join(" · ") : "not a git repository"
+    var branch = root.observedValue("conversation", "branch")
+    var dirty = root.observedValue("conversation", "dirty")
+    if (branch !== null && branch !== "") parts.push(String(branch))
+    if (dirty !== null && dirty > 0) parts.push(strings.t("panel.value.changes", dirty))
+    return parts.join(" · ")
   }
 
   function appsValue() {
@@ -238,7 +279,7 @@ Panel {
 
   function prettyApp(name) {
     if (name.indexOf("chrome-127.0.0.1") === 0) return ""
-    if (name === "org.omarchy.agent" || name === "com.yorelog.dsh-omarchy-agent") return "dsh terminal"
+    if (name === "org.omarchy.agent" || name === "com.yorelog.dsh-omarchy-agent") return "dsh 终端"
     if (name === "com.microsoft.VSCode" || name === "code" || name === "code-oss") return "VSCode"
     if (name === "chromium") return "Chromium"
     if (name === "google-chrome" || name === "chrome") return "Chrome"
@@ -246,73 +287,66 @@ Panel {
   }
 
   function errorsDetail() {
-    return lastErrorLine !== "" ? lastErrorLine : "no errors in the last hour"
+    return strings.t("panel.value.notAvailable")
   }
 
   function failedUnitsDetail() {
-    return failedUnitNames !== "" ? failedUnitNames : ""
+    return strings.t("panel.value.notAvailable")
   }
 
   function cardPrompt(id) {
-    var lines = ["From the DeepSeek Harness bar panel:"]
+    var lines = [strings.t("panel.prompt.header")]
+    var externalText = externalServer ? strings.t("panel.prompt.web1.external") : strings.t("panel.prompt.web1.normal")
     switch (id) {
     case "web":
-      lines.push("The dsh web server is " + serverLabel() + " at 127.0.0.1:" + port + (externalServer ? " (running outside the panel)" : "") + ".")
-      lines.push("Tell me how to use it, and if it is stopped, how to start it and what to check first.")
+      lines.push(strings.t("panel.prompt.web1", serverLabel(), port, externalText))
+      lines.push(strings.t("panel.prompt.web2"))
       break
     case "cli":
-      lines.push("The dsh CLI is " + cliLabel() + " and the default agent is " + (defaultAgent !== "" ? defaultAgent : "not selected") + ".")
-      lines.push("Verify the CLI is ready and tell me the right way to start a session.")
+      lines.push(strings.t("panel.prompt.cli1", cliLabel(), defaultAgent !== "" ? defaultAgent : strings.t("panel.prompt.cli1.notSelected")))
+      lines.push(strings.t("panel.prompt.cli2"))
       break
     case "agent":
-      lines.push("My Omarchy default agent is " + (defaultAgent !== "" ? defaultAgent : "not selected") + " and dsh is " + cliLabel() + ".")
-      lines.push("Tell me whether dsh should be the default and what command selects it.")
+      lines.push(strings.t("panel.prompt.agent1", defaultAgent !== "" ? defaultAgent : strings.t("panel.value.notSelected"), cliLabel()))
+      lines.push(strings.t("panel.prompt.agent2"))
       break
     case "permission":
-      lines.push("dsh runs with permission mode " + permissionMode + " (" + permissionLabel() + ").")
-      lines.push("Explain the risk of this mode and when I should switch to workspace-write.")
+      if (!root.hasActiveConversation) return ""
+      lines.push(strings.t("panel.prompt.permission1", root.conversationPermission, root.permissionLabel()))
+      lines.push(strings.t("panel.prompt.permission2"))
       break
     case "workdir":
-      lines.push("My dsh working directory is " + workDir + ".")
-      lines.push("Look at what is there and suggest the next useful step.")
+      if (!root.hasActiveConversation) return ""
+      lines.push(strings.t("panel.prompt.workdir1", root.conversationWorkDir))
+      lines.push(strings.t("panel.prompt.workdir2"))
       break
     case "sessions":
-      lines.push("I have " + sessionCount + " dsh sessions on this machine.")
-      lines.push("List them, pick the most recent, and summarize what I was working on.")
+      lines.push(strings.t("panel.prompt.sessions1", root.observedText("sessions", "total")))
+      lines.push(strings.t("panel.prompt.sessions2"))
       break
     case "usage":
-      if (deepseek === null) {
-        lines.push("There is no DeepSeek usage record yet (the Omarchy collector is not reporting).")
-        lines.push("Explain what that means and when usage will start appearing.")
-      } else {
-        lines.push("DeepSeek usage: balance " + balanceLabel() + ", today " + todayLabel() + ", plan " + planLabel() + ", status " + usageStatus() + ".")
-        lines.push("Explain what this means and how I can keep usage under control.")
-      }
+      lines.push(strings.t("panel.prompt.usage.record", root.dshCallsLabel(), root.creditsLabel(), root.usageStatusLabel()))
+      lines.push(strings.t("panel.prompt.usage.record2"))
       break
     case "load":
-      lines.push("System load is " + loadLabel() + " on " + cpuLabel() + ".")
-      lines.push("Check what is consuming CPU right now and tell me whether I should act.")
+      lines.push(strings.t("panel.prompt.load1", loadLabel(), cpuLabel()))
+      lines.push(strings.t("panel.prompt.load2"))
       break
     case "memory":
-      lines.push("Memory is " + memoryPercent() + " (" + memoryLabel() + ").")
-      lines.push("Check what is consuming memory right now and whether I should act.")
+      lines.push(strings.t("panel.prompt.memory1", memoryPercent(), memoryLabel()))
+      lines.push(strings.t("panel.prompt.memory2"))
       break
     case "errors":
-      lines.push("There were " + recentErrors + " user journal errors in the last hour; the last was: " + (lastErrorLine !== "" ? lastErrorLine : "none") + ".")
-      if (failedUnitNames !== "") lines.push("Failed user units: " + failedUnitNames + ".")
-      lines.push("Diagnose the cause and give me the next command to run.")
-      break
     case "failed-units":
-      lines.push("There are " + failedUnits + " failed user units" + (failedUnitNames !== "" ? ": " + failedUnitNames : "") + ".")
-      lines.push("Use omarchy_diagnose and systemctl --user status <unit> to find out what failed, then tell me exactly how to fix it.")
-      break
+      return ""
     case "recent-apps":
-      lines.push("I recently used: " + (recentApps !== "" ? recentApps : "no tracked apps") + ".")
-      lines.push("Help me pick up where I left off or check the state of these apps.")
+      lines.push(strings.t("panel.prompt.recentApps1", recentApps !== "" ? recentApps : strings.t("panel.prompt.recentApps.none")))
+      lines.push(strings.t("panel.prompt.recentApps2"))
       break
     case "project":
-      lines.push("My project is " + projectValue() + " in " + shortWorkDir() + " (" + projectDetail() + ").")
-      lines.push("Check the git state and suggest the next useful step.")
+      if (!root.hasActiveConversation) return ""
+      lines.push(strings.t("panel.prompt.project1", projectValue(), root.conversationWorkDir, projectDetail()))
+      lines.push(strings.t("panel.prompt.project2"))
       break
     default:
       return ""
@@ -331,10 +365,9 @@ Panel {
     if (text === "") return false
     copyPrompt(text)
     if (serverRunning) {
-      launchNewWindow()
+      launchWeb()
       return true
     }
-    pendingNewWindow = true
     pendingOpen = true
     startServer()
     return true
@@ -355,44 +388,39 @@ Panel {
       harness: {
         cli: dshVersion,
         defaultAgent: defaultAgent,
-        permission: permissionMode,
-        workdir: workDir,
-        sessions: sessionCount
+        permission: root.hasActiveConversation ? root.conversationPermission : null,
+        workdir: root.hasActiveConversation ? root.conversationWorkDir : null,
+        sessions: root.observedValue("sessions", "total")
       },
-      usage: deepseek === null ? null : {
-        balance: balanceLabel(),
-        today: todayLabel(),
-        plan: planLabel(),
-        status: usageStatus()
+      usage: {
+        dshCalls: root.dshCalls || null,
+        workbuddyCredits: root.observedValue("usage", "workbuddyCredits"),
+        accountQuota: root.observedValue("usage", "accountQuota")
       },
       signals: {
-        load: loadLabel(),
-        cores: cpuCount,
-        memoryPercent: memoryPercent(),
-        memory: memoryLabel(),
-        errors: recentErrors,
-        lastError: lastErrorLine,
-        failedUnits: failedUnits,
-        failedUnitNames: failedUnitNames,
+        load: root.observedValue("system", "load"),
+        memory: root.observedValue("system", "memory"),
+        errors: null,
+        failedUnits: null,
         recentApps: recentApps,
-        project: projectName,
-        branch: gitBranch,
-        dirty: gitDirty
+        project: projectValue()
       },
+      schemaVersion: root.snapshot ? root.snapshot.schemaVersion : null,
+      collectedAt: root.snapshot ? root.snapshot.collectedAt : null,
       cards: [
-        { id: "web", label: "Web UI", value: serverLabel() },
-        { id: "cli", label: "dsh CLI", value: cliLabel() },
-        { id: "agent", label: "Default agent", value: defaultAgent !== "" ? defaultAgent : "Not selected" },
-        { id: "permission", label: "Permission", value: permissionLabel() },
-        { id: "workdir", label: "Workdir", value: shortWorkDir() },
-        { id: "sessions", label: "Sessions", value: String(sessionCount) },
-        { id: "usage", label: "DeepSeek usage", value: usageStatus() },
-        { id: "load", label: "Load", value: loadLabel() },
-        { id: "memory", label: "Memory", value: memoryPercent() },
-        { id: "errors", label: "Errors (1h)", value: String(recentErrors) },
-        { id: "failed-units", label: "Failed units", value: String(failedUnits) },
-        { id: "recent-apps", label: "Recent apps", value: recentApps },
-        { id: "project", label: "Project", value: projectName }
+        { id: "web", label: strings.t("panel.card.web"), value: serverLabel() },
+        { id: "cli", label: strings.t("panel.card.cli"), value: cliLabel() },
+        { id: "agent", label: strings.t("panel.card.agent"), value: defaultAgent !== "" ? defaultAgent : strings.t("panel.value.notSelected") },
+        { id: "permission", label: strings.t("panel.card.permission"), value: root.permissionLabel() },
+        { id: "workdir", label: strings.t("panel.card.workdir"), value: root.shortWorkDir() },
+        { id: "sessions", label: strings.t("panel.card.sessions"), value: root.observedText("sessions", "total") },
+        { id: "usage", label: strings.t("panel.card.usage"), value: root.dshCallsLabel() },
+        { id: "load", label: strings.t("panel.card.load"), value: loadLabel() },
+        { id: "memory", label: strings.t("panel.card.memory"), value: memoryPercent() },
+        { id: "errors", label: strings.t("panel.card.errors"), value: strings.t("panel.value.dash") },
+        { id: "failed-units", label: strings.t("panel.card.failedUnits"), value: strings.t("panel.value.dash") },
+        { id: "recent-apps", label: strings.t("panel.card.recentApps"), value: appsValue() },
+        { id: "project", label: strings.t("panel.card.project"), value: projectValue() }
       ]
     }
   }
@@ -410,6 +438,7 @@ Panel {
     function stop(): string { root.stopServer(); return "ok" }
     function refresh(): string { root.refresh(); return "ok" }
     function signals(): string { return JSON.stringify(root.panelSignals()) }
+    function signalsV2(): string { return JSON.stringify(root.snapshot || {}) }
     function activate(id: string): string { return root.activateCard(id) ? "ok" : "unknown" }
     function status(): string {
       return JSON.stringify({
@@ -433,7 +462,7 @@ Panel {
         filled: root.serverRunning
       }
     }
-    tooltipText: "DeepSeek Harness"
+    tooltipText: strings.t("panel.title")
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) root.openWeb()
       else if (buttonCode === Qt.MiddleButton) root.openTerminal()
@@ -468,9 +497,9 @@ Panel {
         PanelHero {
           width: parent.width
           iconComponent: heroIcon
-          title: "DeepSeek Harness"
-          meta: root.serverRunning ? "Web UI running" : "Web UI stopped"
-          detail: "web profile · 127.0.0.1:" + root.port
+          title: strings.t("panel.title")
+          meta: root.serverRunning ? strings.t("panel.web.running") : strings.t("panel.web.stopped")
+          detail: strings.t("panel.web.profile", root.port)
           foreground: root.foreground
           fontFamily: root.fontFamily
         }
@@ -483,9 +512,9 @@ Panel {
 
           Button {
             width: parent.width
-            text: "Open web UI"
+            text: strings.t("panel.action.openWeb")
             iconText: "󰖟"
-            tooltipText: "Open or focus the dsh web UI"
+            tooltipText: strings.t("panel.action.openWeb.tooltip")
             foreground: root.foreground
             fontFamily: root.fontFamily
             bordered: true
@@ -495,24 +524,24 @@ Panel {
           Button {
             width: parent.width
             text: root.externalServer
-              ? "dsh web running outside the panel"
-              : (root.serverRunning ? "Stop dsh web" : "Start dsh web")
+              ? (root.externalPid > 0 ? strings.t("panel.action.server.stopExternal") : strings.t("panel.action.server.external"))
+              : (root.serverRunning ? strings.t("panel.action.server.stop") : strings.t("panel.action.server.start"))
             iconText: root.serverRunning ? "󰓛" : "󰐊"
             tooltipText: root.externalServer
-              ? "Another dsh web owns this port; stop it outside the panel"
-              : (root.serverRunning ? "Stop the dsh web server" : "Start the dsh web server")
+              ? (root.externalPid > 0 ? strings.t("panel.action.server.stopExternalTooltip") : strings.t("panel.action.server.externalTooltip"))
+              : (root.serverRunning ? strings.t("panel.action.server.stopTooltip") : strings.t("panel.action.server.startTooltip"))
             foreground: root.foreground
             fontFamily: root.fontFamily
             bordered: true
-            enabled: !root.externalServer
+            enabled: !root.externalServer || root.externalPid > 0
             onClicked: root.toggleServer()
           }
 
           Button {
             width: parent.width
-            text: "Open terminal (dsh CLI)"
+            text: strings.t("panel.action.terminal")
             iconText: "󰆍"
-            tooltipText: "Open a terminal with the dsh CLI"
+            tooltipText: strings.t("panel.action.terminal.tooltip")
             foreground: root.foreground
             fontFamily: root.fontFamily
             bordered: true
@@ -521,7 +550,7 @@ Panel {
         }
 
         PanelSectionHeader {
-          text: "HARNESS"
+          text: strings.t("panel.section.harness")
           foreground: root.foreground
           fontFamily: root.fontFamily
         }
@@ -532,7 +561,7 @@ Panel {
 
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "WEB UI"
+            label: strings.t("panel.card.web")
             actionId: "web"
             onActivated: root.activateCard("web")
             value: root.serverLabel()
@@ -540,7 +569,7 @@ Panel {
           }
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "DSH CLI"
+            label: strings.t("panel.card.cli")
             actionId: "cli"
             onActivated: root.activateCard("cli")
             value: root.cliLabel()
@@ -553,15 +582,15 @@ Panel {
 
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "DEFAULT AGENT"
+            label: strings.t("panel.card.agent")
             actionId: "agent"
             onActivated: root.activateCard("agent")
-            value: root.defaultAgent !== "" ? root.defaultAgent : "Not selected"
+            value: root.defaultAgent !== "" ? root.defaultAgent : strings.t("panel.value.notSelected")
           }
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "PERMISSION"
-            actionId: "permission"
+            label: strings.t("panel.card.permission")
+            actionId: root.hasActiveConversation ? "permission" : ""
             onActivated: root.activateCard("permission")
             value: root.permissionLabel()
           }
@@ -573,80 +602,57 @@ Panel {
 
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "WORKDIR"
-            actionId: "workdir"
+            label: strings.t("panel.card.workdir")
+            actionId: root.hasActiveConversation ? "workdir" : ""
             onActivated: root.activateCard("workdir")
             value: root.shortWorkDir()
           }
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "SESSIONS"
+            label: strings.t("panel.card.sessions")
             actionId: "sessions"
             onActivated: root.activateCard("sessions")
-            value: String(root.sessionCount)
+            value: root.observedText("sessions", "total")
           }
         }
 
         PanelSectionHeader {
-          text: "DEEPSEEK"
+          text: strings.t("panel.section.usage")
           foreground: root.foreground
           fontFamily: root.fontFamily
         }
 
         Row {
-          visible: root.deepseek !== null
           width: parent.width
           spacing: Style.space(8)
 
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "BALANCE"
+            label: strings.t("panel.card.dshCalls")
             actionId: "usage"
             onActivated: root.activateCard("usage")
-            value: root.balanceLabel()
+            value: root.dshCallsLabel()
           }
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "TODAY"
+            label: strings.t("panel.card.workbuddyCredits")
             actionId: "usage"
             onActivated: root.activateCard("usage")
-            value: root.todayLabel()
-          }
-        }
-
-        Row {
-          visible: root.deepseek !== null
-          width: parent.width
-          spacing: Style.space(8)
-
-          StatCard {
-            width: (parent.width - parent.spacing) / 2
-            label: "PLAN"
-            actionId: "usage"
-            onActivated: root.activateCard("usage")
-            value: root.planLabel()
-          }
-          StatCard {
-            width: (parent.width - parent.spacing) / 2
-            label: "USAGE STATUS"
-            actionId: "usage"
-            onActivated: root.activateCard("usage")
-            value: root.usageStatus()
+            value: root.creditsLabel()
+            detail: root.creditsDetail()
           }
         }
 
         StatCard {
-          visible: root.deepseek === null
           width: parent.width
-          label: "USAGE"
+          label: strings.t("panel.card.accountQuota")
           actionId: "usage"
           onActivated: root.activateCard("usage")
-          value: "Waiting for collector"
-          detail: "Omarchy's agents panel fills this in."
+          value: root.usageStatusLabel()
         }
 
         PanelSectionHeader {
-          text: "SIGNALS"
+          text: strings.t("panel.section.signals")
           foreground: root.foreground
           fontFamily: root.fontFamily
         }
@@ -657,7 +663,7 @@ Panel {
 
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "LOAD"
+            label: strings.t("panel.card.load")
             actionId: "load"
             onActivated: root.activateCard("load")
             value: root.loadLabel()
@@ -665,7 +671,7 @@ Panel {
           }
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "MEMORY"
+            label: strings.t("panel.card.memory")
             actionId: "memory"
             onActivated: root.activateCard("memory")
             value: root.memoryPercent()
@@ -679,25 +685,25 @@ Panel {
 
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "ERRORS (1H)"
-            actionId: "errors"
+            label: strings.t("panel.card.errors")
+            actionId: ""
             onActivated: root.activateCard("errors")
-            value: String(root.recentErrors)
+            value: strings.t("panel.value.dash")
             detail: root.errorsDetail()
           }
           StatCard {
             width: (parent.width - parent.spacing) / 2
-            label: "FAILED UNITS"
-            actionId: "failed-units"
+            label: strings.t("panel.card.failedUnits")
+            actionId: ""
             onActivated: root.activateCard("failed-units")
-            value: String(root.failedUnits)
+            value: strings.t("panel.value.dash")
             detail: root.failedUnitsDetail()
           }
         }
 
         StatCard {
           width: parent.width
-          label: "RECENT APPS"
+          label: strings.t("panel.card.recentApps")
           actionId: "recent-apps"
           onActivated: root.activateCard("recent-apps")
           value: root.appsValue()
@@ -705,8 +711,8 @@ Panel {
 
         StatCard {
           width: parent.width
-          label: "PROJECT"
-          actionId: "project"
+          label: strings.t("panel.card.project")
+          actionId: root.hasActiveConversation ? "project" : ""
           onActivated: root.activateCard("project")
           value: root.projectValue()
           detail: root.projectDetail()
@@ -840,7 +846,23 @@ Panel {
       if (root.portOpen) root.launchWeb()
       else if (root.pendingTicks >= 60) {
         root.pendingOpen = false
-        root.lastError = "dsh web did not answer on port " + root.port
+        root.lastError = strings.t("panel.error.serverNotAnswer", root.port)
+      }
+    }
+  }
+
+  Process {
+    id: snapshotProc
+    command: [root.pluginDir + "/scripts/panel-probe.sh", root.pluginDir + "/scripts/panel-probe.mjs"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function(text) {
+        try {
+          var parsed = JSON.parse(String(text).trim())
+          if (parsed && parsed.schemaVersion === 2) root.snapshot = parsed
+        } catch (error) {
+          root.lastError = "snapshot probe failed"
+        }
       }
     }
   }
@@ -863,26 +885,12 @@ Panel {
       if (!root.pendingStart) return
       root.pendingStart = false
       if (root.portOpen) {
-        if (!root.pendingOpen) root.lastError = "dsh web is already running on port " + root.port
+        if (!root.pendingOpen) root.lastError = strings.t("panel.error.serverAlready", root.port)
         return
       }
       // `startProc` is an id in this component, not a property of `root`, so
       // qualify-free lookup is the one that resolves.
       if (!root.unitActive) startProc.running = true
-    }
-  }
-
-  Process {
-    id: unitsProc
-    command: ["bash", "-c", "systemctl --user --failed --no-legend --no-pager 2>/dev/null | awk '{u=($1 ~ /\\./ ? $1 : $2); if (n>0) names=names \",\" u; else names=u; n++} END{printf \"%d|%s\\n\", n, names}'"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var parts = String(text).trim().split("|")
-        var count = parseInt(parts[0], 10)
-        root.failedUnits = isNaN(count) ? 0 : count
-        root.failedUnitNames = (parts[1] || "").trim()
-      }
     }
   }
 
@@ -899,155 +907,8 @@ Panel {
   }
 
   Process {
-    id: usageProc
-    command: ["bash", "-c", "cat \"$HOME/.local/state/omarchy/agents/usage/deepseek.json\" 2>/dev/null || true"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var raw = String(text).trim()
-        if (raw === "") {
-          root.deepseek = null
-          return
-        }
-        try {
-          root.deepseek = JSON.parse(raw)
-        } catch (error) {
-          root.deepseek = null
-        }
-      }
-    }
-  }
-
-  Process {
-    id: cliProc
-    command: ["dsh", "--version"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var first = String(text).trim().split("\n")[0] || ""
-        root.dshVersion = first
-      }
-    }
-    onExited: function(exitCode) {
-      if (exitCode !== 0) root.dshVersion = ""
-    }
-  }
-
-  Process {
-    id: sessionsProc
-    command: [
-      "bash", "-c",
-      "find \"${DSH_HOME:-$HOME/.dsh}/sessions\" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l"
-    ]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var count = parseInt(String(text).trim(), 10)
-        root.sessionCount = isNaN(count) ? 0 : count
-      }
-    }
-  }
-
-  Process {
     id: copyProc
     command: []
-  }
-
-  Process {
-    id: loadProc
-    command: ["bash", "-c", "awk '{print $1}' /proc/loadavg; nproc"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var parts = String(text).trim().split("\n")
-        root.load1 = parseFloat(parts[0]) || 0
-        var cores = parseInt(parts[1], 10)
-        root.cpuCount = isNaN(cores) ? 0 : cores
-      }
-    }
-  }
-
-  Process {
-    id: memProc
-    command: [
-      "bash", "-c",
-      "awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf \"%d %d\\n\", t*1024, (t-a)*1024}' /proc/meminfo"
-    ]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var parts = String(text).trim().split(/\s+/)
-        root.memTotal = parseFloat(parts[0]) || 0
-        root.memUsed = parseFloat(parts[1]) || 0
-      }
-    }
-  }
-
-  Process {
-    id: errorsProc
-    command: [
-      "bash", "-c",
-      "journalctl --user -p 3 --since \"1 hour ago\" --no-pager -o cat 2>/dev/null | tail -n 200"
-    ]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var lines = String(text).trim().split("\n").filter(function(line) { return line.trim() !== "" })
-        root.recentErrors = lines.length
-        var last = lines.length > 0 ? lines[lines.length - 1].trim() : ""
-        root.lastErrorLine = last.length > 110 ? last.slice(0, 107) + "…" : last
-      }
-    }
-  }
-
-  Process {
-    id: appsProc
-    command: ["bash", "-c", "hyprctl clients -j 2>/dev/null"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        try {
-          var clients = JSON.parse(String(text))
-          if (!Array.isArray(clients)) {
-            root.recentApps = ""
-            return
-          }
-          clients.sort(function(left, right) {
-            return (left.focusHistoryID || 0) - (right.focusHistoryID || 0)
-          })
-          var names = []
-          for (var i = 0; i < clients.length && names.length < 3; i++) {
-            var name = root.prettyApp(String(clients[i].class || clients[i].initialClass || "").trim())
-            if (name !== "" && names.indexOf(name) < 0) names.push(name)
-          }
-          root.recentApps = names.join(" · ")
-        } catch (error) {
-          root.recentApps = ""
-        }
-      }
-    }
-  }
-
-  Process {
-    id: projectProc
-    command: [
-      "bash", "-c",
-      "d=\"$1\"; top=\"$d\"; " +
-      "if git -C \"$d\" rev-parse --show-toplevel >/dev/null 2>&1; then top=\"$(git -C \"$d\" rev-parse --show-toplevel)\"; " +
-      "else found=\"$(find \"$d\" -mindepth 2 -maxdepth 4 -name .git -printf '%T@ %h\\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)\"; [ -n \"$found\" ] && top=\"$found\"; fi; " +
-      "printf '%s|%s|%s\\n' \"$(basename \"$top\")\" \"$(git -C \"$top\" rev-parse --abbrev-ref HEAD 2>/dev/null)\" \"$(git -C \"$top\" status --porcelain 2>/dev/null | wc -l)\"",
-      "_", root.workDir
-    ]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var parts = String(text).trim().split("|")
-        root.projectName = (parts[0] || "").trim()
-        root.gitBranch = (parts[1] || "").trim()
-        var dirty = parseInt(parts[2], 10)
-        root.gitDirty = isNaN(dirty) ? 0 : dirty
-      }
-    }
   }
 
   Process {
@@ -1074,7 +935,7 @@ Panel {
         root.probe(portProc)
       } else {
         root.pendingOpen = false
-        root.lastError = "Could not start dsh web (systemd-run exited " + exitCode + ")"
+        root.lastError = strings.t("panel.error.startFailed", exitCode)
       }
     }
   }
@@ -1088,14 +949,48 @@ Panel {
     }
   }
 
+  // Focus an existing DSH browser/web-app window before opening a new one.
+  // Outputs "ok" when a matching window was focused; otherwise exits 1.
+  Process {
+    id: focusProc
+    command: ["bash", "-c", [
+      "c=$(hyprctl clients -j 2>/dev/null) || exit 1; ",
+      "a=$(printf '%s' \"$c\" | jq -r --arg p \"" + root.port + "\" ' ",
+      "[.[] | select(",
+      "  ((.class // \"\") | test(\"(chrome|chromium|edge|brave|opera|vivaldi|dsh|deepseek)\";\"i\"))",
+      "  and ((.title // \"\") | test(\"DeepSeek Harness\";\"i\") or contains(\"127.0.0.1:\" + $p))",
+      ")] | sort_by(.focusHistoryID) | last | .address // empty' 2>/dev/null); ",
+      "[ -n \"$a\" ] || exit 1; ",
+      "hyprctl dispatch \"hl.dsp.focus({ window = 'address:$a' })\" >/dev/null 2>&1 && printf 'ok'"
+    ].join("")]
+    onExited: function(exitCode) {
+      if (root.shouldOpenWindow && exitCode !== 0 && !openProc.running) openProc.running = true
+      root.shouldOpenWindow = false
+    }
+  }
+
   Process {
     id: openProc
     command: ["omarchy-launch-or-focus-webapp", "DeepSeek", "http://127.0.0.1:" + root.port]
   }
 
   Process {
-    id: newWebProc
+    id: stopExternalProc
     command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: function(text) {
+        if (String(text).trim() === "stopped") {
+          lastError = ""
+          root.refresh()
+        } else {
+          lastError = String(text).trim()
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) lastError = strings.t("panel.error.stopFailed", exitCode)
+    }
   }
 
   Process {
